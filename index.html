@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hosting Embed Vertical Player</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      font-family: 'Inter', sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #050507;
+      color: #fafafa;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    /* Container utama menyerupai layar smartphone */
+    .phone-viewport {
+      height: 100dvh;
+      width: 100%;
+      max-width: 430px;
+      margin: 0 auto;
+      position: relative;
+      background-color: #000;
+      overflow: hidden;
+      box-shadow: 0 0 50px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Feed scroll vertikal bergaya TikTok */
+    .feed-container {
+      height: 100%;
+      width: 100%;
+      overflow-y: scroll;
+      scroll-snap-type: y mandatory;
+      scroll-behavior: smooth;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    .feed-container::-webkit-scrollbar {
+      display: none;
+    }
+
+    .feed-container.scroll-locked {
+      overflow-y: hidden;
+    }
+
+    /* Setiap slot video */
+    .video-slide {
+      height: 100dvh;
+      width: 100%;
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #121216 0%, #000000 100%);
+      overflow: hidden;
+    }
+
+    /* Wrapper untuk efek Zoom Out, Zoom In & Rotate 90deg */
+    .zoom-wrapper {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), width 0.25s ease, height 0.25s ease;
+      transform-origin: center center;
+      will-change: transform;
+      position: relative;
+    }
+
+    /* Mode landscape hosting diputar 90 derajat agar penuh di layar HP */
+    .zoom-wrapper.is-rotated {
+      width: 100dvh;
+      height: 100vw;
+      max-height: 430px;
+      flex-shrink: 0;
+    }
+
+    .zoom-wrapper iframe,
+    .zoom-wrapper video {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      object-fit: contain;
+      background-color: #000;
+    }
+
+    /* Mode Scroll Bebas: overlay transparan menangkap swipe jari agar tidak nyangkut di iframe */
+    .iframe-scroll-shield {
+      position: absolute;
+      inset: 0;
+      z-index: 15;
+      background: transparent;
+      display: block;
+    }
+
+    /* Saat Mode Interaksi Video aktif, shield dimatikan agar tombol play/setting di iframe bisa diklik */
+    .feed-container.interact-mode .iframe-scroll-shield {
+      display: none;
+    }
+
+    /* Zona anti-trap tepi atas & bawah tetap aktif untuk swipe walau dalam mode interaksi */
+    .edge-swipe-zone {
+      position: absolute;
+      left: 0;
+      right: 64px;
+      height: 76px;
+      z-index: 22;
+      touch-action: pan-y;
+    }
+
+    /* Custom Range Slider untuk Zoom */
+    input[type="range"].custom-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(255, 255, 255, 0.25);
+      height: 6px;
+      border-radius: 999px;
+      outline: none;
+    }
+
+    input[type="range"].custom-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #f43f5e;
+      cursor: pointer;
+      border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+    }
+
+    @keyframes fadeSlideDown {
+      from {
+        opacity: 0;
+        transform: translate(-50%, -12px);
+      }
+      to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+    }
+
+    .toast-anim {
+      animation: fadeSlideDown 0.25s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="flex items-center justify-center min-h-screen bg-zinc-950">
+
+  <!-- Bingkai Utama Ukuran Smartphone -->
+  <main class="phone-viewport sm:border-x sm:border-zinc-800/80">
+
+    <!-- Header Melayang Atas (Indikator Video & Status) -->
+    <header class="absolute top-0 left-0 right-0 z-30 flex items-center justify-between px-3.5 pt-3.5 pb-6 bg-gradient-to-b from-black/90 via-black/50 to-transparent pointer-events-none">
+      <div class="flex items-center gap-1.5 pointer-events-auto flex-wrap">
+        <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-600/95 text-white shadow-md">
+          <span class="w-1.5 h-1.5 rounded-full bg-white mr-1.5 animate-pulse"></span>
+          <span id="current-index-label">1</span>/10
+        </span>
+        <span id="zoom-badge" class="px-2 py-1 rounded-full text-[11px] font-medium bg-zinc-900/85 border border-white/15 text-zinc-200 backdrop-blur-md">
+          Zoom 100%
+        </span>
+        <span id="speed-badge" class="px-2 py-1 rounded-full text-[11px] font-medium bg-zinc-900/85 border border-white/15 text-amber-300 backdrop-blur-md">
+          1.0x
+        </span>
+      </div>
+
+      <!-- Tombol Edit 10 Link -->
+      <button
+        id="open-editor-btn"
+        class="pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-white/15 hover:bg-white/25 active:scale-95 text-white border border-white/20 backdrop-blur-md transition shrink-0"
+        title="Kelola 10 Link Hosting Embed"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        <span>10 Link</span>
+      </button>
+    </header>
+
+    <!-- Zona Anti-Trap Atas & Bawah untuk membantu swipe scroll -->
+    <div id="top-swipe-zone" class="edge-swipe-zone top-14" title="Geser di area ini untuk pindah video"></div>
+    <div id="bottom-swipe-zone" class="edge-swipe-zone bottom-14" title="Geser di area ini untuk pindah video"></div>
+
+    <!-- Toast / Pesan Status Notifikasi -->
+    <div id="toast-box" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-[380px] w-[92%] px-3.5 py-2.5 rounded-2xl bg-zinc-900/95 border border-white/15 text-xs text-zinc-100 shadow-2xl backdrop-blur-md text-center toast-anim">
+      <span id="toast-message">Pesan notifikasi</span>
+    </div>
+
+    <!-- Container Feed Scroll Vertikal -->
+    <div id="feed-container" class="feed-container interact-mode">
+      <!-- 10 Slide Video Hosting akan dirender oleh JavaScript -->
+    </div>
+
+    <!-- Panel Kontrol Samping Kanan (Gaya TikTok) -->
+    <aside class="absolute right-2.5 bottom-20 z-30 flex flex-col items-center gap-3">
+
+      <!-- Tombol Zoom Out / Fit -->
+      <div class="flex flex-col items-center gap-0.5">
+        <button
+          id="toggle-zoom-panel-btn"
+          class="w-11 h-11 rounded-full bg-zinc-900/85 hover:bg-zinc-800 active:scale-90 border border-white/15 backdrop-blur-md flex items-center justify-center text-white shadow-lg transition"
+          title="Atur Zoom Out & Fit Layar"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="8" x2="14" y1="11" y2="11"/></svg>
+        </button>
+        <span class="text-[10px] font-medium text-white/90 drop-shadow">Zoom</span>
+      </div>
+
+      <!-- Tombol Rotate 90° (Untuk video hosting landscape di layar HP) -->
+      <div class="flex flex-col items-center gap-0.5">
+        <button
+          id="toggle-rotate-btn"
+          class="w-11 h-11 rounded-full bg-zinc-900/85 hover:bg-zinc-800 active:scale-90 border border-white/15 backdrop-blur-md flex items-center justify-center text-white shadow-lg transition"
+          title="Putar Video 90 Derajat (Landscape Mode)"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+        <span id="rotate-label" class="text-[10px] font-medium text-white/90 drop-shadow">Putar</span>
+      </div>
+
+      <!-- Tombol Kecepatan (Slow / Fast Speed 0.25x - 3.0x) -->
+      <div class="flex flex-col items-center gap-0.5">
+        <button
+          id="toggle-speed-panel-btn"
+          class="w-11 h-11 rounded-full bg-zinc-900/85 hover:bg-zinc-800 active:scale-90 border border-white/15 backdrop-blur-md flex items-center justify-center text-amber-300 font-bold text-xs shadow-lg transition"
+          title="Atur Kecepatan Video (Slow / Fast)"
+        >
+          <span id="sidebar-speed-text">1x</span>
+        </button>
+        <span class="text-[10px] font-medium text-white/90 drop-shadow">Speed</span>
+      </div>
+
+      <!-- Tombol Mode Sentuh (Klik Player vs Swipe Layar Penuh) -->
+      <div class="flex flex-col items-center gap-0.5">
+        <button
+          id="toggle-touch-mode-btn"
+          class="w-11 h-11 rounded-full bg-zinc-900/85 hover:bg-zinc-800 active:scale-90 border border-emerald-500/40 backdrop-blur-md flex items-center justify-center text-emerald-400 shadow-lg transition"
+          title="Ganti Mode: Sentuh Video vs Geser Layar"
+        >
+          <svg id="icon-hand-tap" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+          <svg id="icon-swipe-lock" xmlns="http://www.w3.org/2000/svg" class="w-5 h-5 hidden text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+        </button>
+        <span id="touch-mode-label" class="text-[10px] font-medium text-emerald-300 drop-shadow">Klik UI</span>
+      </div>
+
+      <!-- Navigasi Atas / Bawah Cepat (Anti-Trap Iframe) -->
+      <div class="flex flex-col items-center gap-1.5 pt-1">
+        <button
+          id="prev-video-btn"
+          class="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 active:scale-90 border border-white/15 backdrop-blur-md flex items-center justify-center text-white shadow transition"
+          title="Video Sebelumnya (▲)"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+        </button>
+        <button
+          id="next-video-btn"
+          class="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 active:scale-90 border border-white/15 backdrop-blur-md flex items-center justify-center text-white shadow transition"
+          title="Video Berikutnya (▼)"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Popover Kontrol Zoom Out / Zoom In & Fit -->
+    <div id="zoom-popover" class="hidden absolute bottom-20 left-3.5 right-16 z-30 p-3.5 rounded-2xl bg-zinc-900/95 border border-white/15 backdrop-blur-xl shadow-2xl">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-semibold text-zinc-200">Zoom Out / Fit Hosting</span>
+        <span id="zoom-value-display" class="text-xs font-bold text-rose-400">100%</span>
+      </div>
+      <input
+        id="zoom-slider"
+        type="range"
+        min="0.4"
+        max="1.4"
+        step="0.05"
+        value="1"
+        class="w-full custom-slider mb-3"
+      />
+      <div class="grid grid-cols-3 gap-1.5 mb-2">
+        <button data-zoom="0.5" class="zoom-preset-btn py-1.5 rounded-xl text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition">50% Out</button>
+        <button data-zoom="0.65" class="zoom-preset-btn py-1.5 rounded-xl text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition">65% Out</button>
+        <button data-zoom="0.75" class="zoom-preset-btn py-1.5 rounded-xl text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition">75% Out</button>
+        <button data-zoom="0.85" class="zoom-preset-btn py-1.5 rounded-xl text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition">85% Out</button>
+        <button data-zoom="1" class="zoom-preset-btn py-1.5 rounded-xl text-xs font-medium bg-rose-500/20 border border-rose-500/40 text-rose-300 transition">100% Fit</button>
+        <button data-zoom="1.25" class="zoom-preset-btn py-1.5 rounded-xl text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition">125% In</button>
+      </div>
+      <p class="text-[10px] text-zinc-400 leading-relaxed">
+        Tips: Gunakan <strong class="text-zinc-200">65%–85%</strong> atau tombol <strong class="text-zinc-200">Putar</strong> jika video hosting 16:9 terpotong di layar HP.
+      </p>
+    </div>
+
+    <!-- Popover Kontrol Speed (Slow Motion & Fast Forward 0.25x - 3.0x) -->
+    <div id="speed-popover" class="hidden absolute bottom-20 left-3.5 right-16 z-30 p-3.5 rounded-2xl bg-zinc-900/95 border border-white/15 backdrop-blur-xl shadow-2xl">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-xs font-semibold text-zinc-200">Kecepatan Putar (Slow / Fast)</span>
+        <span id="speed-value-display" class="text-xs font-bold text-amber-300">1.0x Normal</span>
+      </div>
+      <div class="grid grid-cols-4 gap-1.5 mb-2">
+        <button data-speed="0.25" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-sky-300 transition">0.25x</button>
+        <button data-speed="0.5" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-sky-300 transition">0.5x</button>
+        <button data-speed="0.75" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-sky-200 transition">0.75x</button>
+        <button data-speed="1" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-amber-500/20 border border-amber-500/40 text-amber-300 transition">1.0x</button>
+        <button data-speed="1.25" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-emerald-200 transition">1.25x</button>
+        <button data-speed="1.5" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-emerald-300 transition">1.5x</button>
+        <button data-speed="2" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-rose-300 transition">2.0x</button>
+        <button data-speed="3" class="speed-preset-btn py-2 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-rose-400 transition">3.0x</button>
+      </div>
+      <p class="text-[10px] text-zinc-400 leading-relaxed">
+        Mendukung MP4/M3U8, Vimeo, Dailymotion, Plyr/JWPlayer. Jika hosting mengunci speed eksternal, atur lewat ikon gerigi di player.
+      </p>
+    </div>
+
+    <!-- Footer Info Singkat Bawah -->
+    <footer class="absolute bottom-0 left-0 right-0 z-20 px-3.5 pb-3.5 pt-8 bg-gradient-to-t from-black/95 via-black/50 to-transparent pointer-events-none">
+      <p id="video-caption" class="text-xs font-semibold text-white/95 truncate pr-16">Video #1 • Hosting Embed Player</p>
+      <p id="video-subcaption" class="text-[10px] text-zinc-400 mt-0.5 truncate pr-16">Gunakan ▲/▼ atau geser area tepi untuk ganti video</p>
+    </footer>
+
+    <!-- Modal Editor untuk Mengisi 10 Link Embed Hosting -->
+    <div id="editor-modal" class="hidden absolute inset-0 z-50 bg-zinc-950/95 backdrop-blur-xl flex flex-col">
+      <div class="flex items-center justify-between px-4 py-3.5 border-b border-zinc-800">
+        <div>
+          <h2 class="text-sm font-bold text-white">Kelola 10 Link Hosting Embed</h2>
+          <p class="text-[11px] text-zinc-400">Vidhide, Streamwish, Dood, Filemoon, Drive, MP4/M3U8</p>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button
+            id="toggle-bulk-btn"
+            type="button"
+            class="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 transition"
+          >
+            Paste 10 Baris
+          </button>
+          <button id="close-editor-btn" class="p-2 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-300">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Area Bulk Paste 10 Baris Sekaligus (Tersembunyi secara default) -->
+      <div id="bulk-paste-panel" class="hidden p-3.5 bg-zinc-900 border-b border-zinc-800">
+        <label class="block text-xs font-semibold text-amber-300 mb-1">
+          Tempel 10 Link / Kode &lt;iframe&gt; Sekaligus (1 link per baris):
+        </label>
+        <textarea
+          id="bulk-textarea"
+          rows="5"
+          placeholder="Baris 1: https://vidhide.../e/xxx&#10;Baris 2: <iframe src='https://streamwish.../e/yyy'></iframe>&#10;Baris 3: https://domain.com/video.mp4&#10;...sampai 10 baris"
+          class="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 focus:border-amber-400 focus:outline-none text-xs text-zinc-100 placeholder-zinc-600 resize-none mb-2"
+        ></textarea>
+        <div class="flex justify-end gap-2">
+          <button
+            id="apply-bulk-btn"
+            type="button"
+            class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-zinc-950 transition"
+          >
+            Masukkan ke 10 Slot di Bawah
+          </button>
+        </div>
+      </div>
+
+      <!-- Daftar 10 Input -->
+      <div id="links-form-list" class="flex-1 overflow-y-auto p-4 space-y-3">
+        <!-- Input 1 sampai 10 dibuat via JS -->
+      </div>
+
+      <!-- Tombol Simpan & Kosongkan -->
+      <div class="p-4 border-t border-zinc-800 bg-zinc-900/90 flex items-center gap-2">
+        <button
+          id="clear-all-btn"
+          type="button"
+          class="px-3 py-2.5 rounded-xl text-xs font-semibold bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition"
+        >
+          Kosongkan
+        </button>
+        <button
+          id="save-links-btn"
+          type="button"
+          class="flex-1 py-2.5 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 active:scale-[0.99] text-white shadow-lg shadow-rose-600/25 transition"
+        >
+          Simpan & Putar (10 Video)
+        </button>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    /**
+     * ============================================================================
+     * KONFIGURASI 10 LINK HOSTING EMBED (NON-YOUTUBE)
+     * Anda bisa menempelkan:
+     * 1. Kode <iframe src="https://..."></iframe> lengkap dari hosting video
+     * 2. URL embed langsung (Vidhide, Streamwish, Doodstream, Filemoon, Drive, Vimeo, Dailymotion)
+     * 3. URL video langsung (.mp4, .webm, .m3u8)
+     * ============================================================================
+     */
+    const HOSTING_EMBEDS = [
+      "https://player.vimeo.com/video/76979871?badge=0&autopause=0&player_id=0",
+      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+      "https://geo.dailymotion.com/player.html?video=x8m324e",
+      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+      "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
+      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+      "https://player.vimeo.com/video/1084537",
+      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
+      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
+      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4"
+    ];
+
+    const STORAGE_KEY = "hosting_embed_tiktok_player_10_v2";
+
+    // State Aplikasi
+    let videoLinks = loadStoredLinks();
+    let currentSlideIndex = 0;
+    let currentZoom = 1.0;
+    let currentSpeed = 1.0;
+    let isRotated = false;
+    let isInteractMode = true; // true = bisa klik tombol di dalam iframe; false = seluruh layar bisa di-swipe
+    let toastTimer = null;
+    const hlsInstances = new Map();
+
+    // Referensi Elemen DOM
+    const feedContainer = document.getElementById("feed-container");
+    const currentIndexLabel = document.getElementById("current-index-label");
+    const zoomBadge = document.getElementById("zoom-badge");
+    const speedBadge = document.getElementById("speed-badge");
+    const sidebarSpeedText = document.getElementById("sidebar-speed-text");
+    const videoCaption = document.getElementById("video-caption");
+    const videoSubcaption = document.getElementById("video-subcaption");
+
+    const zoomPopover = document.getElementById("zoom-popover");
+    const speedPopover = document.getElementById("speed-popover");
+    const zoomSlider = document.getElementById("zoom-slider");
+    const zoomValueDisplay = document.getElementById("zoom-value-display");
+    const speedValueDisplay = document.getElementById("speed-value-display");
+
+    const editorModal = document.getElementById("editor-modal");
+    const linksFormList = document.getElementById("links-form-list");
+    const bulkPastePanel = document.getElementById("bulk-paste-panel");
+    const bulkTextarea = document.getElementById("bulk-textarea");
+
+    /**
+     * Memuat 10 link dari localStorage jika tersedia
+     */
+    function loadStoredLinks() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length === 10) {
+            return parsed;
+          }
+        }
+      } catch (e) {
+        console.warn("Gagal membaca localStorage:", e);
+      }
+      return [...HOSTING_EMBEDS];
+    }
+
+    /**
+     * Menampilkan pesan notifikasi singkat di bagian atas layar
+     */
+    function showToast(msg) {
+      const box = document.getElementById("toast-box");
+      const text = document.getElementById("toast-message");
+      text.textContent = msg;
+      box.classList.remove("hidden");
+
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        box.classList.add("hidden");
+      }, 3200);
+    }
+
+    /**
+     * Mengekstrak URL src jika pengguna menempelkan tag <iframe> HTML lengkap
+     * serta menormalkan link Google Drive / hosting umum agar siap embed
+     */
+    function parseEmbedInput(rawInput) {
+      const trimmed = (rawInput || "").trim();
+      if (!trimmed) return "";
+
+      let extracted = trimmed;
+
+      // Ekstrak src="..." jika user paste kode <iframe ...>
+      if (trimmed.toLowerCase().includes("<iframe")) {
+        const srcMatch = trimmed.match(/src\s*=\s*["']([^"']+)["']/i);
+        if (srcMatch && srcMatch[1]) {
+          extracted = srcMatch[1].trim();
+        }
+      }
+
+      // Tambahkan https:// jika link diawali //
+      if (extracted.startsWith("//")) {
+        extracted = "https:" + extracted;
+      }
+
+      // Konversi otomatis Google Drive /view atau /open menjadi /preview agar bisa di-embed
+      const gdriveMatch = extracted.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+      if (gdriveMatch && gdriveMatch[1]) {
+        return `https://drive.google.com/file/d/${gdriveMatch[1]}/preview`;
+      }
+
+      return extracted;
+    }
+
+    /**
+     * Mendeteksi jenis sumber video
+     */
+    function detectSourceType(url) {
+      if (!url) return "empty";
+      if (/\.m3u8(\?.*)?$/i.test(url)) return "hls";
+      if (/\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(url)) return "direct";
+      return "iframe";
+    }
+
+    /**
+     * Mendapatkan nama host singkat untuk ditampilkan di caption bawah
+     */
+    function getHostLabel(url) {
+      try {
+        const u = new URL(url);
+        return u.hostname.replace(/^www\./, "");
+      } catch (e) {
+        return "Hosting Embed";
+      }
+    }
+
+    /**
+     * Menghitung transform CSS kombinasi Zoom dan Rotate 90deg
+     */
+    function getTransformStyle() {
+      return isRotated
+        ? `rotate(90deg) scale(${currentZoom})`
+        : `scale(${currentZoom})`;
+    }
+
+    /**
+     * Merender 10 slide ke dalam feed TikTok (dengan lazy loading iframe)
+     */
+    function renderFeed() {
+      // Bersihkan instance HLS sebelumnya
+      hlsInstances.forEach((hls) => hls.destroy());
+      hlsInstances.clear();
+
+      feedContainer.innerHTML = "";
+
+      videoLinks.forEach((rawLink, index) => {
+        const cleanUrl = parseEmbedInput(rawLink);
+        const type = detectSourceType(cleanUrl);
+
+        const slide = document.createElement("section");
+        slide.className = "video-slide";
+        slide.dataset.index = index;
+        slide.dataset.url = cleanUrl;
+        slide.dataset.type = type;
+        slide.dataset.loaded = "false";
+
+        const zoomWrapper = document.createElement("div");
+        zoomWrapper.className = `zoom-wrapper ${isRotated ? "is-rotated" : ""}`;
+        zoomWrapper.style.transform = getTransformStyle();
+
+        if (type === "empty") {
+          zoomWrapper.innerHTML = `
+            <div class="flex flex-col items-center justify-center text-center p-6 text-zinc-400">
+              <div class="w-12 h-12 rounded-full bg-zinc-800/90 border border-white/10 flex items-center justify-center mb-3 text-zinc-200 font-bold">#${index + 1}</div>
+              <p class="text-sm font-semibold text-zinc-200">Slot Video #${index + 1} Kosong</p>
+              <p class="text-xs mt-1 text-zinc-400">Tekan tombol <strong class="text-white">10 Link</strong> di kanan atas untuk menempel link hosting.</p>
+            </div>
+          `;
+        } else {
+          // Placeholder ringan sebelum slide masuk ke viewport (hemat RAM smartphone)
+          zoomWrapper.innerHTML = `
+            <div class="flex flex-col items-center justify-center text-center p-6 text-zinc-400">
+              <div class="w-9 h-9 rounded-full border-2 border-rose-500 border-t-transparent animate-spin mb-3"></div>
+              <p class="text-xs font-medium text-zinc-300">Memuat Video #${index + 1}...</p>
+              <p class="text-[11px] text-zinc-500 mt-1">${getHostLabel(cleanUrl)}</p>
+            </div>
+          `;
+        }
+
+        // Shield transparan untuk mode swipe penuh
+        const shield = document.createElement("div");
+        shield.className = "iframe-scroll-shield";
+
+        slide.appendChild(zoomWrapper);
+        slide.appendChild(shield);
+        feedContainer.appendChild(slide);
+      });
+
+      setupIntersectionObserver();
+      // Muat slide pertama langsung
+      const firstSlide = document.querySelector('.video-slide[data-index="0"]');
+      if (firstSlide) mountSlideMedia(firstSlide);
+      updateHeaderInfo(0);
+    }
+
+    /**
+     * Memasang elemen <iframe> atau <video> saat slide aktif agar 10 hosting tidak berat
+     */
+    function mountSlideMedia(slide) {
+      if (!slide || slide.dataset.loaded === "true") return;
+
+      const index = Number(slide.dataset.index);
+      const cleanUrl = slide.dataset.url;
+      const type = slide.dataset.type;
+      const zoomWrapper = slide.querySelector(".zoom-wrapper");
+
+      if (!cleanUrl || type === "empty" || !zoomWrapper) return;
+
+      zoomWrapper.innerHTML = "";
+      slide.dataset.loaded = "true";
+
+      if (type === "direct" || type === "hls") {
+        const videoEl = document.createElement("video");
+        videoEl.controls = true;
+        videoEl.loop = true;
+        videoEl.playsInline = true;
+        videoEl.setAttribute("webkit-playsinline", "true");
+        videoEl.preload = "auto";
+        videoEl.playbackRate = currentSpeed;
+
+        if (type === "hls" && window.Hls && Hls.isSupported()) {
+          const hls = new Hls();
+          hls.loadSource(cleanUrl);
+          hls.attachMedia(videoEl);
+          hlsInstances.set(index, hls);
+        } else {
+          videoEl.src = cleanUrl;
+        }
+
+        zoomWrapper.appendChild(videoEl);
+        videoEl.play().catch(() => {});
+      } else {
+        const iframeEl = document.createElement("iframe");
+        iframeEl.src = cleanUrl;
+        iframeEl.allow = "autoplay; fullscreen; picture-in-picture; encrypted-media; accelerometer; gyroscope";
+        iframeEl.allowFullscreen = true;
+        iframeEl.setAttribute("webkitallowfullscreen", "true");
+        iframeEl.setAttribute("mozallowfullscreen", "true");
+        iframeEl.referrerPolicy = "origin";
+        zoomWrapper.appendChild(iframeEl);
+      }
+    }
+
+    /**
+     * Membersihkan iframe yang jauh dari layar agar audio tidak bertumpuk dan memori tetap ringan
+     */
+    function unmountFarSlide(slide) {
+      if (!slide || slide.dataset.loaded !== "true") return;
+
+      const index = Number(slide.dataset.index);
+      const cleanUrl = slide.dataset.url;
+      const zoomWrapper = slide.querySelector(".zoom-wrapper");
+
+      if (hlsInstances.has(index)) {
+        hlsInstances.get(index).destroy();
+        hlsInstances.delete(index);
+      }
+
+      slide.dataset.loaded = "false";
+      if (zoomWrapper && cleanUrl) {
+        zoomWrapper.innerHTML = `
+          <div class="flex flex-col items-center justify-center text-center p-6 text-zinc-500">
+            <p class="text-xs font-medium text-zinc-400">Video #${index + 1} dijeda</p>
+            <p class="text-[11px] mt-1">${getHostLabel(cleanUrl)}</p>
+          </div>
+        `;
+      }
+    }
+
+    /**
+     * Mendeteksi slide mana yang sedang aktif saat di-scroll
+     */
+    function setupIntersectionObserver() {
+      const slides = document.querySelectorAll(".video-slide");
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            const slide = entry.target;
+            const idx = Number(slide.dataset.index);
+
+            if (entry.isIntersecting && entry.intersectionRatio >= 0.65) {
+              currentSlideIndex = idx;
+              mountSlideMedia(slide);
+              updateHeaderInfo(idx);
+
+              // Terapkan speed ke video yang baru aktif
+              setTimeout(() => {
+                applySpeedToSlide(slide, currentSpeed, false);
+              }, 250);
+
+              // Unmount slide yang jaraknya > 1 posisi agar HP tidak lag
+              slides.forEach((otherSlide) => {
+                const otherIdx = Number(otherSlide.dataset.index);
+                if (Math.abs(otherIdx - idx) > 1) {
+                  unmountFarSlide(otherSlide);
+                }
+              });
+            } else {
+              const videoEl = slide.querySelector("video");
+              if (videoEl && !videoEl.paused) {
+                videoEl.pause();
+              }
+            }
+          });
+        },
+        {
+          root: feedContainer,
+          threshold: 0.65
+        }
+      );
+
+      slides.forEach((slide) => observer.observe(slide));
+    }
+
+    /**
+     * Memperbarui teks indikator video aktif
+     */
+    function updateHeaderInfo(index) {
+      const raw = videoLinks[index] || "";
+      const cleanUrl = parseEmbedInput(raw);
+      const host = cleanUrl ? getHostLabel(cleanUrl) : "Slot Kosong";
+
+      currentIndexLabel.textContent = index + 1;
+      videoCaption.textContent = `Video #${index + 1} • ${host}`;
+      videoSubcaption.textContent = `Zoom ${Math.round(currentZoom * 100)}% • Speed ${currentSpeed}x${isRotated ? " • Rotasi 90°" : ""}`;
+    }
+
+    /**
+     * Menerapkan skala Zoom Out / Zoom In pada seluruh slide
+     */
+    function applyZoom(scaleValue) {
+      currentZoom = parseFloat(scaleValue);
+      const pct = Math.round(currentZoom * 100);
+
+      document.querySelectorAll(".zoom-wrapper").forEach((wrapper) => {
+        wrapper.style.transform = getTransformStyle();
+      });
+
+      zoomSlider.value = currentZoom;
+      zoomValueDisplay.textContent = `${pct}%`;
+      zoomBadge.textContent = `Zoom ${pct}%`;
+      updateHeaderInfo(currentSlideIndex);
+    }
+
+    /**
+     * Memutar orientasi video 90 derajat (sangat membantu untuk video hosting 16:9 di HP)
+     */
+    function toggleRotate() {
+      isRotated = !isRotated;
+      const rotateBtn = document.getElementById("toggle-rotate-btn");
+      const rotateLabel = document.getElementById("rotate-label");
+
+      document.querySelectorAll(".zoom-wrapper").forEach((wrapper) => {
+        wrapper.classList.toggle("is-rotated", isRotated);
+        wrapper.style.transform = getTransformStyle();
+      });
+
+      if (isRotated) {
+        rotateBtn.classList.add("border-rose-500", "text-rose-400");
+        rotateLabel.textContent = "90° Aktif";
+        showToast("Video diputar 90° (Landscape penuh di layar HP)");
+      } else {
+        rotateBtn.classList.remove("border-rose-500", "text-rose-400");
+        rotateLabel.textContent = "Putar";
+        showToast("Orientasi kembali normal (0°)");
+      }
+
+      updateHeaderInfo(currentSlideIndex);
+    }
+
+    /**
+     * Menerapkan kecepatan (Slow Speed / Fast Speed) pada slide tertentu
+     */
+    function applySpeedToSlide(slideEl, speed, notifyUser = true) {
+      if (!slideEl) return;
+
+      const videoEl = slideEl.querySelector("video");
+      const iframeEl = slideEl.querySelector("iframe");
+
+      if (videoEl) {
+        videoEl.playbackRate = speed;
+        if (notifyUser) showToast(`Kecepatan video diatur ke ${speed}x`);
+        return;
+      }
+
+      if (iframeEl && iframeEl.contentWindow) {
+        // 1. Coba akses langsung jika same-origin
+        try {
+          const innerVideo = iframeEl.contentDocument?.querySelector("video");
+          if (innerVideo) {
+            innerVideo.playbackRate = speed;
+            if (notifyUser) showToast(`Kecepatan video diatur ke ${speed}x`);
+            return;
+          }
+        } catch (e) {
+          // Cross-origin iframe (normal untuk hosting eksternal)
+        }
+
+        // 2. Kirim berbagai standar postMessage (Plyr, JWPlayer, Video.js, Vimeo, Dailymotion)
+        const payloads = [
+          JSON.stringify({ method: "setPlaybackRate", value: speed }), // Vimeo
+          JSON.stringify({ command: "setPlaybackRate", parameters: [speed] }), // Dailymotion
+          JSON.stringify({ event: "playbackRate", rate: speed, speed: speed }), // Generic / Plyr
+          { type: "setPlaybackRate", playbackRate: speed }
+        ];
+
+        payloads.forEach((msg) => {
+          try {
+            iframeEl.contentWindow.postMessage(msg, "*");
+          } catch (err) {}
+        });
+
+        if (notifyUser) {
+          showToast(`Speed ${speed}x dikirim. Jika hosting mengunci player, ubah lewat ikon gerigi (⚙) di dalam video.`);
+        }
+      }
+    }
+
+    /**
+     * Mengatur kecepatan global (0.25x - 3.0x)
+     */
+    function setGlobalSpeed(speed) {
+      currentSpeed = parseFloat(speed);
+      speedBadge.textContent = `${currentSpeed}x`;
+      sidebarSpeedText.textContent = `${currentSpeed}x`;
+
+      let label = "Normal";
+      if (currentSpeed < 1) label = "Slow Motion";
+      if (currentSpeed > 1) label = "Fast Speed";
+      speedValueDisplay.textContent = `${currentSpeed}x (${label})`;
+
+      document.querySelectorAll(".speed-preset-btn").forEach((btn) => {
+        const btnSpeed = parseFloat(btn.dataset.speed);
+        if (btnSpeed === currentSpeed) {
+          btn.classList.add("ring-2", "ring-amber-400");
+        } else {
+          btn.classList.remove("ring-2", "ring-amber-400");
+        }
+      });
+
+      const activeSlide = document.querySelectorAll(".video-slide")[currentSlideIndex];
+      applySpeedToSlide(activeSlide, currentSpeed, true);
+      updateHeaderInfo(currentSlideIndex);
+    }
+
+    /**
+     * Toggle antara Mode Klik UI Video vs Mode Geser Layar Penuh
+     */
+    function toggleTouchMode() {
+      isInteractMode = !isInteractMode;
+      const btn = document.getElementById("toggle-touch-mode-btn");
+      const iconTap = document.getElementById("icon-hand-tap");
+      const iconSwipe = document.getElementById("icon-swipe-lock");
+      const label = document.getElementById("touch-mode-label");
+
+      if (isInteractMode) {
+        feedContainer.classList.add("interact-mode");
+        btn.classList.remove("border-sky-500/40", "text-sky-400");
+        btn.classList.add("border-emerald-500/40", "text-emerald-400");
+        iconTap.classList.remove("hidden");
+        iconSwipe.classList.add("hidden");
+        label.textContent = "Klik UI";
+        label.className = "text-[10px] font-medium text-emerald-300 drop-shadow";
+        showToast("Mode Klik Video: sentuh tombol Play/Setting di dalam hosting");
+      } else {
+        feedContainer.classList.remove("interact-mode");
+        btn.classList.remove("border-emerald-500/40", "text-emerald-400");
+        btn.classList.add("border-sky-500/40", "text-sky-400");
+        iconTap.classList.add("hidden");
+        iconSwipe.classList.remove("hidden");
+        label.textContent = "Geser";
+        label.className = "text-[10px] font-medium text-sky-300 drop-shadow";
+        showToast("Mode Geser Layar: usap bagian mana saja untuk pindah video");
+      }
+    }
+
+    /**
+     * Navigasi ke slide tertentu
+     */
+    function scrollToSlide(index) {
+      const clamped = Math.max(0, Math.min(9, index));
+      const targetSlide = document.querySelectorAll(".video-slide")[clamped];
+      if (targetSlide) {
+        targetSlide.scrollIntoView({ behavior: "smooth" });
+      }
+    }
+
+    /**
+     * Mendukung gesture swipe vertikal pada zona tepi atas/bawah
+     */
+    function attachEdgeSwipeGesture(el) {
+      let startY = 0;
+      el.addEventListener("touchstart", (e) => {
+        startY = e.touches[0].clientY;
+      }, { passive: true });
+
+      el.addEventListener("touchend", (e) => {
+        const endY = e.changedTouches[0].clientY;
+        const diffY = startY - endY;
+        if (Math.abs(diffY) > 35) {
+          if (diffY > 0) {
+            scrollToSlide(currentSlideIndex + 1);
+          } else {
+            scrollToSlide(currentSlideIndex - 1);
+          }
+        }
+      }, { passive: true });
+    }
+
+    /**
+     * Merender form input untuk 10 link embed di dalam modal
+     */
+    function openEditorModal() {
+      linksFormList.innerHTML = "";
+      bulkPastePanel.classList.add("hidden");
+
+      for (let i = 0; i < 10; i++) {
+        const item = document.createElement("div");
+        item.className = "p-3 rounded-2xl bg-zinc-900 border border-zinc-800";
+        item.innerHTML = `
+          <label class="flex items-center justify-between text-xs font-semibold text-zinc-300 mb-1.5">
+            <span>Video Hosting #${i + 1}</span>
+            <span class="text-[10px] font-normal text-zinc-500">Kode &lt;iframe&gt; atau URL</span>
+          </label>
+          <textarea
+            rows="2"
+            data-slot="${i}"
+            placeholder="Tempel kode <iframe src='https://...'></iframe> atau link embed hosting..."
+            class="link-input w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 focus:border-rose-500 focus:outline-none text-xs text-zinc-100 placeholder-zinc-600 resize-none"
+          >${videoLinks[i] || ""}</textarea>
+        `;
+        linksFormList.appendChild(item);
+      }
+      editorModal.classList.remove("hidden");
+    }
+
+    // Event Listeners UI
+    document.getElementById("toggle-zoom-panel-btn").addEventListener("click", () => {
+      speedPopover.classList.add("hidden");
+      zoomPopover.classList.toggle("hidden");
+    });
+
+    document.getElementById("toggle-speed-panel-btn").addEventListener("click", () => {
+      zoomPopover.classList.add("hidden");
+      speedPopover.classList.toggle("hidden");
+    });
+
+    document.getElementById("toggle-rotate-btn").addEventListener("click", toggleRotate);
+    document.getElementById("toggle-touch-mode-btn").addEventListener("click", toggleTouchMode);
+
+    zoomSlider.addEventListener("input", (e) => {
+      applyZoom(e.target.value);
+    });
+
+    document.querySelectorAll(".zoom-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyZoom(btn.dataset.zoom);
+      });
+    });
+
+    document.querySelectorAll(".speed-preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setGlobalSpeed(btn.dataset.speed);
+      });
+    });
+
+    document.getElementById("prev-video-btn").addEventListener("click", () => scrollToSlide(currentSlideIndex - 1));
+    document.getElementById("next-video-btn").addEventListener("click", () => scrollToSlide(currentSlideIndex + 1));
+
+    // Aktifkan swipe anti-trap di area atas dan bawah layar
+    attachEdgeSwipeGesture(document.getElementById("top-swipe-zone"));
+    attachEdgeSwipeGesture(document.getElementById("bottom-swipe-zone"));
+
+    // Tutup popover saat menyentuh area feed
+    feedContainer.addEventListener("click", () => {
+      zoomPopover.classList.add("hidden");
+      speedPopover.classList.add("hidden");
+    });
+
+    // Modal Editor & Bulk Paste Listeners
+    document.getElementById("open-editor-btn").addEventListener("click", openEditorModal);
+    document.getElementById("close-editor-btn").addEventListener("click", () => {
+      editorModal.classList.add("hidden");
+    });
+
+    document.getElementById("toggle-bulk-btn").addEventListener("click", () => {
+      bulkPastePanel.classList.toggle("hidden");
+      if (!bulkPastePanel.classList.contains("hidden")) {
+        bulkTextarea.value = videoLinks.filter(Boolean).join("\n");
+        bulkTextarea.focus();
+      }
+    });
+
+    document.getElementById("apply-bulk-btn").addEventListener("click", () => {
+      const lines = bulkTextarea.value
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+
+      const inputs = document.querySelectorAll(".link-input");
+      inputs.forEach((input, idx) => {
+        input.value = lines[idx] || "";
+      });
+
+      bulkPastePanel.classList.add("hidden");
+      showToast(`${Math.min(lines.length, 10)} link dimasukkan ke slot!`);
+    });
+
+    document.getElementById("save-links-btn").addEventListener("click", () => {
+      const inputs = document.querySelectorAll(".link-input");
+      const updated = [];
+      inputs.forEach((input) => {
+        updated.push(input.value.trim());
+      });
+
+      videoLinks = updated;
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(videoLinks));
+      } catch (e) {
+        console.warn("Gagal menyimpan ke localStorage:", e);
+      }
+
+      editorModal.classList.add("hidden");
+      renderFeed();
+      showToast("10 Link hosting berhasil disimpan & siap diputar!");
+    });
+
+    document.getElementById("clear-all-btn").addEventListener("click", () => {
+      document.querySelectorAll(".link-input").forEach((input) => {
+        input.value = "";
+      });
+      showToast("Semua kolom dikosongkan. Silakan tempel 10 link Anda.");
+    });
+
+    // Inisialisasi aplikasi saat halaman selesai dimuat
+    window.addEventListener("DOMContentLoaded", () => {
+      renderFeed();
+    });
+  </script>
+</body>
+</html>
